@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Cabo 卡牌游戏 - 完整规则版 | 四人联机</title>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+    <style>
+        /* 样式保持不变（略）... 为节省篇幅省略相同样式，实际运行时请保留完整样式 */
+        * { box-sizing: border-box; user-select: none; }
+        body { font-family: 'Segoe UI', system-ui; background: linear-gradient(145deg, #1f3b2c 0%, #0e2a1a 100%); min-height: 100vh; margin: 0; padding: 20px; color: #f5e6d3; }
+        .game-container { max-width: 1500px; margin: 0 auto; background: rgba(0,0,0,0.3); border-radius: 64px; padding: 20px; backdrop-filter: blur(3px); }
+        .connect-panel { background: #2c1e12e0; backdrop-filter: blur(12px); border-radius: 48px; padding: 30px; text-align: center; border: 1px solid #ffd966; }
+        .connect-panel input, .connect-panel button { font-size: 1.1rem; padding: 12px 24px; margin: 10px; border-radius: 60px; border: none; font-weight: bold; }
+        .connect-panel button { background: #ffb347; cursor: pointer; transition: 0.1s; box-shadow: 0 3px 0 #a05e15; }
+        .connect-panel button:active { transform: translateY(2px); box-shadow: 0 1px 0 #a05e15; }
+        .room-info { background: #000000aa; border-radius: 30px; padding: 8px 20px; display: inline-block; margin-top: 12px; font-family: monospace; }
+        .game-table { background: #2b6e3cee; border-radius: 70px; padding: 20px; box-shadow: inset 0 0 0 3px #e9c891, 0 12px 25px black; }
+        .players-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; margin-bottom: 30px; }
+        .player-card { background: #1e3a2fdd; border-radius: 32px; padding: 12px; width: 260px; backdrop-filter: blur(4px); border: 2px solid #ffdfa5; transition: 0.1s; }
+        .player-card.active-turn { border: 4px solid #ffd966; background: #2a6b28cc; box-shadow: 0 0 18px gold; }
+        .player-name { font-size: 1.3rem; font-weight: bold; background: #00000066; display: inline-block; padding: 4px 16px; border-radius: 40px; }
+        .hand-cards { display: flex; justify-content: center; gap: 8px; margin: 12px 0; flex-wrap: wrap; }
+        .card { width: 58px; height: 82px; background: white; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 1.7rem; font-weight: bold; color: #2c3e2f; box-shadow: -2px 2px 6px rgba(0,0,0,0.4); cursor: pointer; background: linear-gradient(145deg, #fff, #f0ebdd); }
+        .card.back { background: repeating-linear-gradient(45deg, #3a2819, #3a2819 10px, #5c3e24 10px, #5c3e24 20px); color: transparent; }
+        .card.back::after { content: "?"; color: #efcd9b; font-size: 2rem; display: flex; align-items: center; justify-content: center; height: 100%; }
+        .pile-area { display: flex; justify-content: center; gap: 50px; margin: 20px; }
+        .pile { background: #543a1fe0; border-radius: 24px; padding: 12px 20px; text-align: center; cursor: pointer; min-width: 130px; }
+        .controls { display: flex; justify-content: center; gap: 20px; margin: 20px 0 10px; }
+        .action-btn { background: #ffae5a; border: none; padding: 10px 28px; font-size: 1.1rem; border-radius: 40px; font-weight: bold; cursor: pointer; }
+        .status-area { background: #000000aa; border-radius: 40px; padding: 10px 20px; text-align: center; margin-top: 15px; }
+        .log { background: #191e12cc; border-radius: 28px; padding: 8px 15px; max-height: 100px; overflow-y: auto; font-size: 0.8rem; margin-top: 15px; }
+        .copy-btn { background: #5a8f4c; margin-left: 12px; padding: 6px 16px; border-radius: 60px; font-size: 0.9rem; cursor: pointer; border: none; color: white; }
+        @media (max-width: 700px) { .player-card { width: 210px; } .card { width: 48px; height: 68px; } }
+    </style>
+</head>
+<body>
+<div class="game-container" id="gameContainer">
+    <div id="connectionUI" class="connect-panel">
+        <h2>🎴 Cabo 豪华版 · 四人联机</h2>
+        <input type="text" id="playerNameInput" placeholder="你的名字" maxlength="12" value="巫师">
+        <button id="createGameBtn">🌟 创建房间 (主机)</button>
+        <button id="joinGameBtn">🔗 加入房间</button>
+        <div id="roomIdDisplay" class="room-info" style="display:none;">
+            <span id="roomIdValue"></span>
+            <button id="copyInviteBtn" class="copy-btn">📋 复制邀请链接</button>
+        </div>
+        <div id="joinArea" style="margin-top:15px; display:none;">
+            <input type="text" id="targetRoomId" placeholder="输入房间ID">
+            <button id="doJoinBtn">加入对局</button>
+        </div>
+        <div class="status-area" id="connStatus">⚡ 等待操作</div>
+    </div>
+
+    <div id="gameplayUI" style="display:none;">
+        <div class="game-table">
+            <div class="players-grid" id="playersArea"></div>
+            <div class="pile-area">
+                <div class="pile" id="drawPile"><div class="card back small"></div><div>📚 抽牌堆</div><span id="deckCount">0</span></div>
+                <div class="pile" id="discardPile"><div class="card small" id="discardTopCard">🃟</div><div>🗑️ 弃牌堆</div></div>
+            </div>
+            <div class="controls">
+                <button id="caboBtn" class="action-btn">📢 呼唤 CABO</button>
+                <button id="endTurnBtn" class="action-btn" style="background:#7a5a3a;" disabled>⏭️ 弃牌即结束</button>
+            </div>
+            <div class="status-area" id="gameStatusMsg">等待游戏开始...</div>
+            <div class="log" id="eventLog"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ---------- 辅助函数 ----------
+    function shuffle(arr) { for(let i=arr.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]];} return arr; }
+    function createDeck() { let d=[]; for(let i=1;i<=13;i++) for(let j=0;j<4;j++) d.push(i); return shuffle(d); }
+    function calcHandSum(hand) { return hand.reduce((a,b)=>a+b,0); }
+    function isKamikaze(hand) {
+        let sorted = [...hand].sort((a,b)=>a-b);
+        return sorted.length===4 && sorted[0]===12 && sorted[1]===12 && sorted[2]===13 && sorted[3]===13;
+    }
+
+    // ---------- 游戏核心 (主机权威) ----------
+    class CaboGame {
+        constructor(playerNames) {
+            this.round = 1;
+            this.totalScores = [0,0,0,0];
+            this.usedReset = [false,false,false,false];
+            this.startingPlayer = 0;
+            this.gameEnded = false;
+            this.finalWinner = -1;
+            this.playerNames = playerNames || ["红方","蓝方","绿方","黄方"];
+            this.callerSeat = -1;
+            this.currentRoundState = null;
+        }
+        
+        getPlayerName(seat) { return this.playerNames[seat] || `P${seat+1}`; }
+        setPlayerNames(names) { this.playerNames = names; }
+        
+        initNewRound() {
+            const deck = createDeck();
+            let hands = [[],[],[],[]];
+            for(let i=0;i<4;i++) for(let j=0;j<4;j++) hands[i].push(deck.pop());
+            this.currentRoundState = {
+                playersHands: hands,
+                drawDeck: deck,
+                discardPile: [deck.pop()],
+                currentTurn: this.startingPlayer,
+                turnPhase: 'draw',
+                caboCalled: false,
+                finalRoundMode: false,
+                finalTurnCount: 0,
+                pendingDrawCard: null,
+                roundEnded: false,
+                lastActionMsg: "新的一轮开始！",
+                specialAwait: null,
+                pendingSwap: null,
+                initialPeekDone: [false,false,false,false]
+            };
+            this.callerSeat = -1;
+            return this.currentRoundState;
+        }
+        
+        getState() { return this.currentRoundState; }
+        markPeekDone(seat) { if(this.currentRoundState) this.currentRoundState.initialPeekDone[seat]=true; }
+        
+        actionDraw(seat, fromDiscard) {
+            const state = this.currentRoundState;
+            if(state.roundEnded) return {ok:false, msg:"本轮已结束"};
+            if(state.currentTurn !== seat) return {ok:false, msg:"不是你的回合"};
+            if(state.turnPhase !== 'draw') return {ok:false, msg:"请先完成弃牌"};
+            if(state.caboCalled && state.finalRoundMode && state.finalTurnCount>=3) return {ok:false, msg:"游戏即将结算"};
+            let drawnCard = null;
+            if(fromDiscard) {
+                if(state.discardPile.length===0) return {ok:false, msg:"弃牌堆为空"};
+                drawnCard = state.discardPile.pop();
+            } else {
+                if(state.drawDeck.length===0) {
+                    if(state.discardPile.length<=1) return {ok:false, msg:"牌堆耗尽且无法重组"};
+                    let top = state.discardPile.pop();
+                    state.drawDeck = shuffle([...state.discardPile]);
+                    state.discardPile = [top];
+                }
+                drawnCard = state.drawDeck.pop();
+            }
+            state.pendingDrawCard = drawnCard;
+            state.turnPhase = 'discard';
+            state.lastActionMsg = `${this.getPlayerName(seat)} 抽到了一张牌 (${drawnCard})`;
+            return {ok:true, drawnCard, fromDiscard};
+        }
+        
+        actionResolve(seat, action) {
+            const state = this.currentRoundState;
+            if(state.roundEnded) return {ok:false, msg:"轮次结束"};
+            if(state.currentTurn !== seat) return {ok:false};
+            if(state.turnPhase !== 'discard') return {ok:false, msg:"尚未抽牌"};
+            if(action.type === 'discard') {
+                let cardVal = action.cardValue;
+                let isPending = action.isPending;
+                let playerHand = state.playersHands[seat];
+                if(isPending) {
+                    if(state.pendingDrawCard === null || state.pendingDrawCard !== cardVal) return {ok:false, msg:"抽牌数据不符"};
+                    state.discardPile.push(cardVal);
+                    state.pendingDrawCard = null;
+                    this._applySpecialAbilityIfNeeded(seat, cardVal, true);
+                } else {
+                    let idx = playerHand.indexOf(cardVal);
+                    if(idx === -1) return {ok:false, msg:"手牌中没有这张牌"};
+                    playerHand.splice(idx,1);
+                    state.discardPile.push(cardVal);
+                    this._applySpecialAbilityIfNeeded(seat, cardVal, false);
+                }
+                return this._endTurnAfterAction(seat);
+            } 
+            else if (action.type === 'exchange') {
+                if(state.pendingDrawCard === null) return {ok:false, msg:"没有抽牌可交换"};
+                const drawn = state.pendingDrawCard;
+                const targetIndices = action.targetIndices;
+                if(targetIndices.length === 0) return {ok:false, msg:"至少选择一张牌交换"};
+                const hand = state.playersHands[seat];
+                const firstVal = hand[targetIndices[0]];
+                if(!targetIndices.every(idx => hand[idx] === firstVal)) return {ok:false, msg:"交换的牌数值必须全部相同"};
+                if(firstVal !== drawn) return {ok:false, msg:`抽到的牌数值 ${drawn} 与手牌数值 ${firstVal} 不同，无法交换多张`};
+                for(let idx of targetIndices.sort((a,b)=>b-a)) {
+                    let removed = hand.splice(idx,1)[0];
+                    state.discardPile.push(removed);
+                }
+                hand.push(drawn);
+                state.pendingDrawCard = null;
+                state.lastActionMsg = `${this.getPlayerName(seat)} 交换了 ${targetIndices.length} 张相同数值的牌 (${firstVal})`;
+                return this._endTurnAfterAction(seat);
+            }
+            return {ok:false};
+        }
+        
+        _applySpecialAbilityIfNeeded(seat, cardValue, fromPendingDiscard) {
+            if(!fromPendingDiscard) return;
+            const ability = cardValue;
+            if(ability >=7 && ability <=12) {
+                this.currentRoundState.specialAwait = { type: ability, seat: seat, cardVal: ability };
+                this.currentRoundState.lastActionMsg = `触发特殊能力 ${ability} : ${ability<=8?'偷看自己':ability<=10?'间谍偷看别人':'交换牌'}`;
+                this._sendPrivateMessage(seat, 'special_prompt', { ability });
+            }
+        }
+        
+        resolveSpecial(seat, targetSeat, targetCardIndex) {
+            const state = this.currentRoundState;
+            if(!state.specialAwait || state.specialAwait.seat !== seat) return false;
+            const ability = state.specialAwait.type;
+            if(ability === 7 || ability === 8) {
+                const cardVal = state.playersHands[seat][targetCardIndex];
+                state.lastActionMsg = `${this.getPlayerName(seat)} 使用能力偷看了自己一张牌: ${cardVal}`;
+                this._sendPrivateMessage(seat, 'peek_card', {card: cardVal, index: targetCardIndex});
+            } 
+            else if(ability === 9 || ability === 10) {
+                const val = state.playersHands[targetSeat][targetCardIndex];
+                state.lastActionMsg = `${this.getPlayerName(seat)} 偷看了 ${this.getPlayerName(targetSeat)} 的一张牌`;
+                this._sendPrivateMessage(seat, 'peek_card', {card: val, index: targetCardIndex, owner: targetSeat});
+            }
+            else if(ability === 11 || ability === 12) {
+                const myCard = state.playersHands[seat][targetCardIndex];
+                this._requestSwap(seat, targetSeat, targetCardIndex, myCard);
+                state.specialAwait = null;
+                return true;
+            }
+            state.specialAwait = null;
+            this.broadcastFullState();
+            return true;
+        }
+        
+        _requestSwap(fromSeat, toSeat, fromIdx, fromCard) {
+            this.currentRoundState.pendingSwap = { fromSeat, toSeat, fromIdx, fromCard };
+            this._sendPrivateMessage(toSeat, 'request_swap', { fromSeat, fromCard });
+        }
+        
+        acceptSwap(toSeat, chosenIdx) {
+            const state = this.currentRoundState;
+            if(!state.pendingSwap || state.pendingSwap.toSeat !== toSeat) return false;
+            const { fromSeat, fromIdx, fromCard } = state.pendingSwap;
+            const toCard = state.playersHands[toSeat][chosenIdx];
+            state.playersHands[fromSeat][fromIdx] = toCard;
+            state.playersHands[toSeat][chosenIdx] = fromCard;
+            state.lastActionMsg = `${this.getPlayerName(fromSeat)} 与 ${this.getPlayerName(toSeat)} 交换了牌`;
+            state.pendingSwap = null;
+            this.broadcastFullState();
+            return true;
+        }
+        
+        _endTurnAfterAction(seat) {
+            const state = this.currentRoundState;
+            state.turnPhase = 'draw';
+            state.pendingDrawCard = null;
+            if(state.caboCalled && !state.finalRoundMode) {
+                state.finalRoundMode = true;
+                state.finalTurnCount = 0;
+            }
+            if(state.finalRoundMode) {
+                state.finalTurnCount++;
+                if(state.finalTurnCount >= 3) {
+                    this._endRoundAndScore();
+                    return {ok:true, roundEnded: true};
+                }
+            }
+            let next = (state.currentTurn + 1) % 4;
+            state.currentTurn = next;
+            state.lastActionMsg = `${this.getPlayerName(seat)} 结束了回合 → 轮到 ${this.getPlayerName(next)}`;
+            return {ok:true};
+        }
+        
+        actionCallCabo(seat) {
+            const state = this.currentRoundState;
+            if(state.roundEnded) return {ok:false};
+            if(state.currentTurn !== seat) return {ok:false};
+            if(state.caboCalled) return {ok:false};
+            state.caboCalled = true;
+            this.callerSeat = seat;
+            state.lastActionMsg = `${this.getPlayerName(seat)} 呼唤了 CABO！其他玩家再进行一次行动后结算。`;
+            state.turnPhase = 'draw';
+            state.pendingDrawCard = null;
+            state.finalRoundMode = true;
+            state.finalTurnCount = 0;
+            let next = (state.currentTurn + 1) % 4;
+            state.currentTurn = next;
+            return {ok:true};
+        }
+        
+        _endRoundAndScore() {
+            const state = this.currentRoundState;
+            if(state.roundEnded) return;
+            let scores = [];
+            let kamikazeFlag = false;
+            for(let i=0;i<4;i++) {
+                let hand = state.playersHands[i];
+                if(isKamikaze(hand)) { kamikazeFlag = true; scores[i] = 0; }
+                else scores[i] = calcHandSum(hand);
+            }
+            let finalScores = [...scores];
+            if(this.callerSeat !== -1 && !kamikazeFlag) {
+                let minScore = Math.min(...scores);
+                if(scores[this.callerSeat] === minScore) finalScores[this.callerSeat] = 0;
+                else finalScores[this.callerSeat] = scores[this.callerSeat] + 10;
+            }
+            if(kamikazeFlag) {
+                for(let i=0;i<4;i++) if(!isKamikaze(state.playersHands[i])) finalScores[i]=50;
+            }
+            for(let i=0;i<4;i++) this.totalScores[i] += finalScores[i];
+            for(let i=0;i<4;i++) {
+                if(this.totalScores[i] >= 100 && !this.usedReset[i]) {
+                    this.totalScores[i] = 50;
+                    this.usedReset[i] = true;
+                }
+            }
+            let gameWinner = -1;
+            for(let i=0;i<4;i++) if(this.totalScores[i] >= 100) { gameWinner = i; break; }
+            if(gameWinner !== -1) {
+                this.gameEnded = true;
+                this.finalWinner = gameWinner;
+                state.roundEnded = true;
+                return;
+            }
+            let minTotal = Math.min(...this.totalScores);
+            this.startingPlayer = this.totalScores.indexOf(minTotal);
+            this.callerSeat = -1;
+            state.roundEnded = true;
+        }
+        
+        getPublicState() {
+            if(!this.currentRoundState) return null;
+            const s = this.currentRoundState;
+            return {
+                playersHandsBack: s.playersHands.map(h => h.map(() => null)),
+                discardTop: s.discardPile[s.discardPile.length-1],
+                drawDeckCount: s.drawDeck.length,
+                currentTurn: s.currentTurn,
+                turnPhase: s.turnPhase,
+                caboCalled: s.caboCalled,
+                finalRoundMode: s.finalRoundMode,
+                roundEnded: s.roundEnded,
+                lastActionMsg: s.lastActionMsg,
+                totalScores: this.totalScores,
+                gameEnded: this.gameEnded,
+                winner: this.finalWinner,
+                initialPeekDone: s.initialPeekDone,
+                specialAwait: !!s.specialAwait,
+                pendingSwap: !!s.pendingSwap
+            };
+        }
+        
+        _sendPrivateMessage(seat, type, data) {}
+        broadcastFullState() {}
+    }
+
+    // ---------- P2P 联机管理 (增加分享链接支持) ----------
+    let peer = null, isHost = false, mySeat = -1, gameCore = null, connections = [], roomId = null;
+    let myName = "";
+    let currentPublicState = null;
+    
+    function addLog(msg) {
+        const logDiv = document.getElementById('eventLog');
+        if(logDiv){ const p=document.createElement('div'); p.innerText=`[${new Date().toLocaleTimeString()}] ${msg}`; logDiv.appendChild(p); logDiv.scrollTop=logDiv.scrollHeight; }
+        console.log(msg);
+    }
+    
+    function broadcastState() {
+        if(!gameCore) return;
+        const pub = gameCore.getPublicState();
+        for(let conn of connections) {
+            if(conn && conn.open) conn.send({cmd:'update', state:pub, totalScores:gameCore.totalScores, playerNames:gameCore.playerNames});
+        }
+        document.dispatchEvent(new CustomEvent('stateUpdate', {detail: pub}));
+    }
+    
+    function sendPrivate(seat, type, data) {
+        if(seat === 0) {
+            if(type === 'special_prompt') handlePrivateMessage(type, data);
+            else if(type === 'peek_card') alert(`你看到牌: ${data.card}`);
+            else if(type === 'request_swap') {
+                let idx = prompt(`${data.fromSeat} 想与你交换一张牌，输入手牌位置(0~3):`);
+                if(idx !== null) sendAction({cmd:'swapAccept', chosenIdx:parseInt(idx)});
+            }
+            return;
+        }
+        let targetConn = connections.find(c => c.peer === `player${seat}`);
+        if(targetConn) targetConn.send({cmd:'private', type, data});
+    }
+    
+    function handlePrivateMessage(type, data) {
+        if(type === 'special_prompt') {
+            let ability = data.ability;
+            if(ability <= 8) {
+                let idx = prompt(`能力:偷看自己一张牌，输入手牌索引(0~3):`);
+                if(idx !== null) sendAction({cmd:'specialResp', targetSeat: mySeat, cardIndex: parseInt(idx)});
+            } else if(ability <= 10) {
+                let target = prompt(`能力:偷看其他玩家，输入座位号(0~3):`);
+                let idx = prompt(`输入对方手牌索引(0~3):`);
+                if(target!==null && idx!==null) sendAction({cmd:'specialResp', targetSeat: parseInt(target), cardIndex: parseInt(idx)});
+            } else {
+                let target = prompt(`能力:交换牌，输入其他玩家座位号(0~3):`);
+                let idx = prompt(`输入你的手牌索引(0~3):`);
+                if(target!==null && idx!==null) sendAction({cmd:'specialResp', targetSeat: parseInt(target), cardIndex: parseInt(idx)});
+            }
+        }
+    }
+    
+    function sendAction(action) {
+        if(connections.length) connections[0].send({cmd:'action', action});
+        else if(isHost && gameCore) {
+            if(action.type === 'draw') gameCore.actionDraw(mySeat, action.fromDiscard);
+            else if(action.type === 'discard') gameCore.actionResolve(mySeat, {type:'discard', cardValue:action.cardValue, isPending:action.isPending});
+            else if(action.type === 'exchange') gameCore.actionResolve(mySeat, {type:'exchange', targetIndices:action.indices});
+            else if(action.type === 'callCabo') gameCore.actionCallCabo(mySeat);
+            else if(action.cmd === 'specialResp') gameCore.resolveSpecial(mySeat, action.targetSeat, action.cardIndex);
+            else if(action.cmd === 'swapAccept') gameCore.acceptSwap(mySeat, action.chosenIdx);
+            broadcastState();
+        }
+    }
+    
+    // 生成邀请链接 (基于当前页面URL)
+    function generateInviteLink(roomId) {
+        let baseUrl = window.location.href.split('?')[0].split('#')[0];
+        return `${baseUrl}?room=${encodeURIComponent(roomId)}`;
+    }
+    
+    // 复制链接到剪贴板
+    async function copyInviteLink(roomId) {
+        const link = generateInviteLink(roomId);
+        try {
+            await navigator.clipboard.writeText(link);
+            addLog("✅ 邀请链接已复制！发送给朋友即可让他们加入。");
+            alert("邀请链接已复制！\n" + link);
+        } catch(err) {
+            alert("无法自动复制，请手动复制以下链接:\n" + link);
+        }
+    }
+    
+    // 主机初始化
+    function initHost(roomIdVal, hostName) {
+        isHost = true;
+        mySeat = 0;
+        roomId = roomIdVal;
+        peer = new Peer(roomIdVal);
+        peer.on('open', id => {
+            addLog(`主机房间: ${id}`);
+            document.getElementById('connStatus').innerText = `主机模式 ID: ${id} 等待玩家加入...`;
+            document.getElementById('roomIdDisplay').style.display = 'block';
+            document.getElementById('roomIdValue').innerText = `房间ID: ${id}`;
+            // 绑定复制按钮
+            const copyBtn = document.getElementById('copyInviteBtn');
+            copyBtn.onclick = () => copyInviteLink(id);
+            
+            gameCore = new CaboGame([hostName, "蓝方", "绿方", "黄方"]);
+            gameCore.initNewRound();
+            gameCore.broadcastFullState = broadcastState;
+            gameCore._sendPrivateMessage = sendPrivate;
+            broadcastState();
+            showGameUI();
+            peer.on('connection', conn => {
+                connections.push(conn);
+                let seat = -1;
+                for(let i=1;i<4;i++) if(gameCore.playerNames[i] === `P${i+1}` || gameCore.playerNames[i] === `蓝方` && i===1) { seat=i; break; }
+                if(seat===-1) seat=1;
+                conn.on('data', data => {
+                    if(data.cmd === 'setName') { gameCore.playerNames[seat] = data.name; broadcastState();}
+                    if(data.cmd === 'action') {
+                        if(data.action.type === 'draw') gameCore.actionDraw(seat, data.action.fromDiscard);
+                        else if(data.action.type === 'discard') gameCore.actionResolve(seat, {type:'discard', cardValue:data.action.cardValue, isPending:data.action.isPending});
+                        else if(data.action.type === 'exchange') gameCore.actionResolve(seat, {type:'exchange', targetIndices:data.action.indices});
+                        else if(data.action.type === 'callCabo') gameCore.actionCallCabo(seat);
+                        broadcastState();
+                    }
+                    if(data.cmd === 'specialResp') gameCore.resolveSpecial(seat, data.targetSeat, data.cardIndex);
+                    if(data.cmd === 'swapAccept') gameCore.acceptSwap(seat, data.chosenIdx);
+                });
+                conn.send({cmd:'init', seat, state: gameCore.getPublicState(), playerNames: gameCore.playerNames, totalScores: gameCore.totalScores});
+                broadcastState();
+            });
+        });
+    }
+    
+    // 客户端加入 (支持自动从URL参数获取房间号)
+    function joinGame(hostId, playerName) {
+        isHost = false;
+        peer = new Peer();
+        peer.on('open', id => {
+            let conn = peer.connect(hostId);
+            conn.on('open', () => {
+                connections = [conn];
+                conn.send({cmd:'setName', name: playerName});
+                conn.on('data', msg => {
+                    if(msg.cmd === 'init') {
+                        mySeat = msg.seat;
+                        currentPublicState = msg.state;
+                        gameCore = new CaboGame(msg.playerNames);
+                        gameCore.totalScores = msg.totalScores;
+                        gameCore.currentRoundState = msg.state;
+                        showGameUI();
+                        renderGameUI(msg.state);
+                    } else if(msg.cmd === 'update') {
+                        if(gameCore) gameCore.currentRoundState = msg.state;
+                        if(gameCore) gameCore.totalScores = msg.totalScores;
+                        renderGameUI(msg.state);
+                    } else if(msg.cmd === 'private') {
+                        handlePrivateMessage(msg.type, msg.data);
+                    }
+                });
+                conn.on('close',()=> addLog("与主机断开"));
+            });
+        });
+    }
+    
+    function renderGameUI(state) {
+        if(!state || !gameCore) return;
+        let playersDiv = document.getElementById('playersArea');
+        let html = '';
+        for(let i=0;i<4;i++) {
+            let isMe = (i === mySeat);
+            let handHtml = '';
+            if(isMe && gameCore.currentRoundState && gameCore.currentRoundState.playersHands) {
+                let realHand = gameCore.currentRoundState.playersHands[i];
+                if(realHand) realHand.forEach((val, idx) => handHtml += `<div class="card" data-cardidx="${idx}" data-val="${val}">${val}</div>`);
+                else handHtml = '<div class="card back"></div><div class="card back"></div><div class="card back"></div><div class="card back"></div>';
+            } else {
+                handHtml = '<div class="card back"></div><div class="card back"></div><div class="card back"></div><div class="card back"></div>';
+            }
+            html += `<div class="player-card ${state.currentTurn===i ? 'active-turn' : ''}">
+                        <div class="player-name">${gameCore.getPlayerName(i)} ${isMe ? '(你)' : ''}</div>
+                        <div class="hand-cards">${handHtml}</div>
+                        <div>总分:${state.totalScores?.[i]}</div>
+                     </div>`;
+        }
+        playersDiv.innerHTML = html;
+        document.getElementById('deckCount').innerText = state.drawDeckCount;
+        document.getElementById('discardTopCard').innerText = state.discardTop || '🃟';
+        document.getElementById('gameStatusMsg').innerHTML = `${state.lastActionMsg}<br>当前:${state.currentTurn===mySeat ? '你的回合' : `${gameCore.getPlayerName(state.currentTurn)}回合`} · ${state.turnPhase==='draw'?'抽牌阶段':'弃牌阶段'}`;
+        if(state.gameEnded) alert(`游戏结束! 胜者: ${gameCore.getPlayerName(state.winner)}`);
+        
+        if(state.currentTurn === mySeat && !state.gameEnded && state.turnPhase === 'discard' && gameCore.currentRoundState && gameCore.currentRoundState.pendingDrawCard !== null) {
+            document.querySelectorAll('.player-card:first-child .card').forEach(card => {
+                let val = parseInt(card.dataset.val);
+                card.style.cursor = 'pointer';
+                card.onclick = () => sendAction({type:'discard', cardValue: val, isPending: false});
+            });
+            let discardPileDiv = document.getElementById('discardPile');
+            discardPileDiv.style.cursor = 'pointer';
+            discardPileDiv.onclick = () => {
+                if(gameCore.currentRoundState.pendingDrawCard !== null)
+                    sendAction({type:'discard', cardValue: gameCore.currentRoundState.pendingDrawCard, isPending: true});
+            };
+        } else if(state.currentTurn === mySeat && !state.gameEnded && state.turnPhase === 'draw') {
+            document.getElementById('drawPile').style.cursor = 'pointer';
+            document.getElementById('discardPile').style.cursor = 'pointer';
+            document.getElementById('drawPile').onclick = () => sendAction({type:'draw', fromDiscard: false});
+            document.getElementById('discardPile').onclick = () => sendAction({type:'draw', fromDiscard: true});
+        } else {
+            document.getElementById('drawPile').style.cursor = 'default';
+            document.getElementById('discardPile').style.cursor = 'default';
+        }
+    }
+    
+    function showGameUI() {
+        document.getElementById('connectionUI').style.display = 'none';
+        document.getElementById('gameplayUI').style.display = 'block';
+    }
+    
+    // 自动加入: 检查URL参数 room
+    function autoJoinFromUrl() {
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomId = urlParams.get('room');
+        if(roomId) {
+            document.getElementById('targetRoomId').value = roomId;
+            const playerName = document.getElementById('playerNameInput').value.trim() || "挑战者";
+            setTimeout(() => {
+                joinGame(roomId, playerName);
+                document.getElementById('joinArea').style.display = 'none';
+            }, 500);
+        }
+    }
+    
+    // UI 事件绑定
+    document.getElementById('createGameBtn').onclick = () => {
+        let name = document.getElementById('playerNameInput').value.trim() || "主机";
+        let newRoomId = "cabo" + Math.floor(Math.random()*10000);
+        initHost(newRoomId, name);
+    };
+    document.getElementById('joinGameBtn').onclick = () => {
+        document.getElementById('joinArea').style.display = 'block';
+    };
+    document.getElementById('doJoinBtn').onclick = () => {
+        let rid = document.getElementById('targetRoomId').value.trim();
+        let name = document.getElementById('playerNameInput').value.trim() || "挑战者";
+        if(!rid) { alert("输入房间号"); return; }
+        joinGame(rid, name);
+        document.getElementById('joinArea').style.display = 'none';
+    };
+    document.getElementById('caboBtn').onclick = () => {
+        if(gameCore && gameCore.currentRoundState && mySeat === gameCore.currentRoundState.currentTurn && !gameCore.currentRoundState.caboCalled)
+            sendAction({type:'callCabo'});
+        else addLog("不可呼喊Cabo");
+    };
+    document.addEventListener('stateUpdate', e => renderGameUI(e.detail));
+    
+    // 页面加载后自动尝试从 URL 加入
+    autoJoinFromUrl();
+</script>
+</body>
+</html>
